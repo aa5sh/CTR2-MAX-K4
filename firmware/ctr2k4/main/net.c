@@ -1,6 +1,7 @@
 #include "net.h"
 #include "settings.h"
 #include <string.h>
+#include <stdlib.h>
 #include <errno.h>
 #include "esp_wifi.h"
 #include "esp_event.h"
@@ -13,13 +14,14 @@ static const char *TAG = "net";
 static volatile bool connected;
 static char ip[16];
 static bool started;
+static volatile bool scanning;
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (g_settings.wifi_ssid[0]) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         connected = false; ip[0] = 0;
-        esp_wifi_connect();   // keep retrying
+        if (g_settings.wifi_ssid[0] && !scanning) esp_wifi_connect();   // keep retrying
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
         snprintf(ip, sizeof ip, IPSTR, IP2STR(&e->ip_info.ip));
@@ -47,8 +49,9 @@ void net_init(void) {
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_mode(WIFI_MODE_STA);
-    if (!g_settings.wifi_ssid[0]) { ESP_LOGW(TAG, "no SSID set; use the 'wifi' command"); return; }
-    apply_config();
+    // Always start the radio so Settings can scan, even before an SSID is set
+    if (g_settings.wifi_ssid[0]) apply_config();
+    else ESP_LOGW(TAG, "no SSID set; use Settings > WiFi");
     esp_wifi_set_ps(WIFI_PS_NONE);   // low latency matters more than power for CW
     esp_wifi_start();
     started = true;
@@ -56,8 +59,37 @@ void net_init(void) {
 
 void net_reconnect(void) {
     apply_config();
-    if (!started) { esp_wifi_set_ps(WIFI_PS_NONE); esp_wifi_start(); started = true; }
-    else { esp_wifi_disconnect(); }   // the disconnect handler reconnects with the new config
+    if (!started) { esp_wifi_set_ps(WIFI_PS_NONE); esp_wifi_start(); started = true; return; }
+    if (connected) esp_wifi_disconnect();   // the disconnect handler reconnects with the new config
+    else esp_wifi_connect();
+}
+
+int net_scan(net_ap_t *out, int max) {
+    scanning = true;
+    wifi_scan_config_t sc = { .show_hidden = false };
+    int n = 0;
+    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+        uint16_t cnt = 0;
+        esp_wifi_scan_get_ap_num(&cnt);
+        wifi_ap_record_t *recs = calloc(cnt ? cnt : 1, sizeof *recs);
+        uint16_t got = cnt;
+        if (recs && esp_wifi_scan_get_ap_records(&got, recs) == ESP_OK) {
+            for (int i = 0; i < got && n < max; i++) {
+                if (!recs[i].ssid[0]) continue;
+                bool dup = false;   // keep the strongest of repeated SSIDs (records are sorted by RSSI)
+                for (int j = 0; j < n; j++) if (!strcmp(out[j].ssid, (char *)recs[i].ssid)) dup = true;
+                if (dup) continue;
+                strlcpy(out[n].ssid, (char *)recs[i].ssid, sizeof out[n].ssid);
+                out[n].rssi = recs[i].rssi;
+                out[n].open = recs[i].authmode == WIFI_AUTH_OPEN;
+                n++;
+            }
+        }
+        free(recs);
+    }
+    scanning = false;
+    if (g_settings.wifi_ssid[0] && !connected) esp_wifi_connect();
+    return n;
 }
 
 net_status_t net_status(void) {

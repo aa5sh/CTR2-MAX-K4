@@ -74,6 +74,10 @@ lv_display_t *display_init(i2c_master_bus_handle_t bus, bool invert, bool bgr, b
         .flags = { .buff_dma = true, .swap_bytes = true },
     };
     lv_display_t *disp = lvgl_port_add_disp(&dcfg);
+    lvgl_port_lock(0);   // dark theme for the Settings widgets
+    lv_display_set_theme(disp, lv_theme_default_init(disp, lv_palette_main(LV_PALETTE_BLUE),
+                                                     lv_palette_main(LV_PALETTE_GREEN), true, &lv_font_montserrat_14));
+    lvgl_port_unlock();
 
     // Touch (FT6336G, which is FT5x06-compatible)
     esp_lcd_panel_io_handle_t tio = NULL;
@@ -84,7 +88,7 @@ lv_display_t *display_init(i2c_master_bus_handle_t bus, bool invert, bool bgr, b
             .x_max = LCD_H_RES, .y_max = LCD_V_RES,
             .rst_gpio_num = PIN_TOUCH_RST, .int_gpio_num = PIN_TOUCH_INT,
             .levels = { .reset = 0, .interrupt = 0 },
-            .flags = { .swap_xy = 0, .mirror_x = 0, .mirror_y = flip },
+            .flags = { .swap_xy = 0, .mirror_x = 1, .mirror_y = flip },   // this panel's touch X runs opposite the display
         };
         esp_lcd_touch_handle_t tp = NULL;
         if (esp_lcd_touch_new_i2c_ft5x06(tio, &tcfg, &tp) == ESP_OK) {

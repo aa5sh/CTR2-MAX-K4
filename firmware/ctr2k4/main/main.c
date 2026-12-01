@@ -16,6 +16,7 @@
 #include "k4link.h"
 #include "controls.h"
 #include "ui.h"
+#include "lvgl.h"
 #include "console_cmds.h"
 #include "sidetone.h"
 #include "keyer.h"
@@ -34,18 +35,9 @@ static i2c_master_bus_handle_t i2c_init(void) {
 }
 
 static void describe(const input_event_t *ev, char *b, size_t n) {
-    const char *src = inputs_src_name(ev->src);
-    int fn = FN_NONE;
-    if (ev->src <= SRC_KNOB_E) {
-        const knob_map_t *m = controls_knob_map(ev->src);
-        fn = ev->type == EV_TURN ? m->turn : ev->type == EV_PUSH_TURN ? m->push_turn : ev->type == EV_SHORT ? m->press : m->hold;
-    } else {
-        const button_map_t *m = controls_button_map(ev->src - SRC_BTN1);
-        fn = ev->type == EV_SHORT ? m->press : m->hold;
-    }
     const char *kind = ev->type == EV_TURN ? "" : ev->type == EV_PUSH_TURN ? "push+turn " :
                        ev->type == EV_SHORT ? "press " : "hold ";
-    snprintf(b, n, "%s %s-> %s", src, kind, controls_fn_label(fn));
+    snprintf(b, n, "%s %s" LV_SYMBOL_RIGHT " %s", inputs_src_name(ev->src), kind, controls_fn_label(controls_fn_for_event(ev)));
 }
 
 void app_main(void) {

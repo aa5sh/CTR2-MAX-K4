@@ -22,7 +22,7 @@ static volatile float freq = 600, amp = 0.5f;
 void sidetone_key(bool down) { key_down = down; }
 
 void sidetone_set(int f, int vol) {
-    if (f >= 300 && f <= 1200) freq = f;
+    if (f >= 300 && f <= 1200) freq = f;   // f = 0 leaves the pitch unchanged
     if (vol >= 0 && vol <= 100) amp = vol / 100.0f;
 }
 
