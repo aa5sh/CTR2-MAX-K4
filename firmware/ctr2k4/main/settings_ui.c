@@ -133,7 +133,10 @@ static lv_obj_t *textarea(lv_obj_t *parent, const char *val, bool numeric) {
 }
 static void make_keyboard(lv_event_cb_t on_ok) {
     kb = lv_keyboard_create(scr);
-    lv_obj_set_size(kb, 240, 130);
+    lv_obj_set_size(kb, 240, 176);   // as big as the screen allows, with a larger font
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_pad_all(kb, 2, 0);
+    lv_obj_set_style_pad_gap(kb, 2, 0);
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_hidden(kb, true);
     lv_obj_add_event_cb(kb, on_ok ? on_ok : kb_ready_cb, LV_EVENT_READY, NULL);
@@ -150,9 +153,7 @@ static volatile bool scan_busy;
 
 static void page_wifi(void);
 static void wifi_connect_cb(lv_event_t *e) {
-    strlcpy(g_settings.wifi_ssid, pending_ssid, sizeof g_settings.wifi_ssid);
-    strlcpy(g_settings.wifi_pass, lv_textarea_get_text(wifi_pass_ta), sizeof g_settings.wifi_pass);
-    settings_save();
+    settings_known_add(pending_ssid, lv_textarea_get_text(wifi_pass_ta));
     net_reconnect();
     k4link_restart();
     go(page_wifi);
@@ -167,9 +168,11 @@ static void page_wifi_password(void) {
     snprintf(t, sizeof t, "Network: %s", pending_ssid);
     text(body, t, &lv_font_montserrat_14);
     text(body, "Password", NULL);
-    wifi_pass_ta = textarea(body, !strcmp(pending_ssid, g_settings.wifi_ssid) ? g_settings.wifi_pass : "", false);
-    lv_textarea_set_password_mode(wifi_pass_ta, true);
-    switch_row(body, "Show password", false, show_pw_cb);
+    char saved[65] = "";
+    settings_known_lookup(pending_ssid, saved);
+    wifi_pass_ta = textarea(body, saved, false);
+    lv_textarea_set_password_mode(wifi_pass_ta, false);   // shown while typing; the keys are small
+    switch_row(body, "Show password", true, show_pw_cb);
     button(body, LV_SYMBOL_WIFI " Connect", wifi_connect_cb, NULL);
     make_keyboard(wifi_connect_cb);
     lv_obj_send_event(wifi_pass_ta, LV_EVENT_FOCUSED, NULL);
@@ -177,10 +180,10 @@ static void page_wifi_password(void) {
 static void ap_pick_cb(lv_event_t *e) {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     strlcpy(pending_ssid, aps[i].ssid, sizeof pending_ssid);
-    if (aps[i].open) {
-        strlcpy(g_settings.wifi_ssid, pending_ssid, sizeof g_settings.wifi_ssid);
-        g_settings.wifi_pass[0] = 0;
-        settings_save(); net_reconnect(); go(page_wifi);
+    char pass[65];
+    if (settings_known_lookup(pending_ssid, pass) || aps[i].open) {   // saved or open: connect with one tap
+        settings_known_add(pending_ssid, aps[i].open ? "" : pass);
+        net_reconnect(); k4link_restart(); go(page_wifi);
     } else go(page_wifi_password);
 }
 static void scan_task(void *arg) {
@@ -190,7 +193,9 @@ static void scan_task(void *arg) {
     if (wifi_list && lv_obj_is_valid(wifi_list)) {
         lv_obj_clean(wifi_list);
         for (int i = 0; i < n; i++) {
-            char t[56]; snprintf(t, sizeof t, "%s  (%d)%s", aps[i].ssid, aps[i].rssi, aps[i].open ? "" : " " LV_SYMBOL_EYE_CLOSE);
+            char t[64];
+            bool saved = settings_known_lookup(aps[i].ssid, NULL);
+            snprintf(t, sizeof t, "%s%s  (%d)", saved ? LV_SYMBOL_OK " " : "", aps[i].ssid, aps[i].rssi);
             button(wifi_list, t, ap_pick_cb, (void *)(intptr_t)i);
         }
         if (!n) text(wifi_list, "No networks found", NULL);
@@ -206,25 +211,65 @@ static void scan_cb(lv_event_t *e) {
     text(wifi_list, "Scanning...", NULL);
     xTaskCreate(scan_task, "wscan", 4096, NULL, 4, NULL);
 }
+static char forget_ssid[KNOWN_MAX][33];
+static void use_cb(lv_event_t *e) {
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    char pass[65] = "";
+    settings_known_lookup(forget_ssid[i], pass);
+    settings_known_add(forget_ssid[i], pass);   // makes it preferred
+    net_reconnect(); k4link_restart();
+    go(page_wifi);
+}
+static void forget_cb(lv_event_t *e) {
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    settings_known_forget(forget_ssid[i]);
+    go(page_wifi);
+}
 static void rejoin_cb(lv_event_t *e) { net_reconnect(); k4link_restart(); go(page_wifi); }
 static void page_wifi(void) {
     char t[160];
     lv_obj_t *body = page_begin("WiFi", true);
     net_status_t n = net_status();
     if (n.connected)
-        snprintf(t, sizeof t, "%s\nConnected %s  %d dBm\nNode %s  ch %d", g_settings.wifi_ssid, n.ip, n.rssi, n.bssid, n.channel);
+        snprintf(t, sizeof t, "%s\nConnected %s  %d dBm\nNode %s  ch %d", n.ssid, n.ip, n.rssi, n.bssid, n.channel);
     else
-        snprintf(t, sizeof t, "%s\nNot connected", g_settings.wifi_ssid[0] ? g_settings.wifi_ssid : "(no network set)");
+        snprintf(t, sizeof t, "Not connected\nPreferred: %s", g_settings.wifi_ssid[0] ? g_settings.wifi_ssid : "(none saved)");
     wifi_status = text(body, t, &lv_font_montserrat_14);
     if (n.connected && n.rssi < -75) text(body, "Weak signal: CW timing and tuning may lag. Move the CTR2 or the access point closer.", &lv_font_montserrat_10);
-    button(body, LV_SYMBOL_REFRESH " Scan for networks", scan_cb, NULL);
+    lv_obj_t *scan_btn = button(body, LV_SYMBOL_REFRESH " Scan for networks", scan_cb, NULL);
     if (n.connected) button(body, LV_SYMBOL_LOOP " Rejoin strongest node", rejoin_cb, NULL);
+    // Saved networks, each with Forget
+    known_net_t k[KNOWN_MAX];
+    int nk = settings_known_snapshot(k);
+    if (nk) text(body, "Saved networks. The preferred one is used whenever it's in range; "
+                       "tap Use to make a network preferred.", &lv_font_montserrat_10);
+    for (int i = 0; i < nk; i++) {
+        bool pref = !strcmp(k[i].ssid, g_settings.wifi_ssid);
+        lv_obj_t *r = row(body, k[i].ssid);
+        lv_obj_t *nl = lv_obj_get_child(r, 0);
+        lv_obj_set_width(nl, 100);
+        lv_label_set_long_mode(nl, LV_LABEL_LONG_MODE_DOTS);
+        if (pref) lv_obj_set_style_text_color(nl, lv_palette_main(LV_PALETTE_GREEN), 0);
+        strlcpy(forget_ssid[i], k[i].ssid, sizeof forget_ssid[i]);
+        lv_obj_t *fb = lv_button_create(r);
+        lv_obj_set_size(fb, 40, 32);
+        lv_obj_align(fb, LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_obj_t *fl = lv_label_create(fb); lv_label_set_text(fl, LV_SYMBOL_TRASH); lv_obj_center(fl);
+        lv_obj_add_event_cb(fb, forget_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *ub = lv_button_create(r);
+        lv_obj_set_size(ub, 78, 32);
+        lv_obj_align(ub, LV_ALIGN_RIGHT_MID, -44, 0);
+        lv_obj_t *ul = lv_label_create(ub); lv_label_set_text(ul, pref ? LV_SYMBOL_OK " Pref" : "Use"); lv_obj_center(ul);
+        if (pref) lv_obj_set_state(ub, LV_STATE_DISABLED, true);
+        else lv_obj_add_event_cb(ub, use_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    text(body, "Networks in range (tap to connect)", &lv_font_montserrat_14);
     wifi_list = lv_obj_create(body);   // flex column of network buttons
     lv_obj_set_size(wifi_list, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(wifi_list, 2, 0);
     lv_obj_set_style_pad_row(wifi_list, 4, 0);
     lv_obj_set_flex_flow(wifi_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_send_event(lv_obj_get_child(body, 1 + (n.connected && n.rssi < -75)), LV_EVENT_CLICKED, NULL);
+    lv_obj_send_event(scan_btn, LV_EVENT_CLICKED, NULL);   // scan as soon as the page opens
 }
 static void open_wifi_cb(lv_event_t *e) { go(page_wifi); }
 
@@ -398,7 +443,7 @@ static void page_menu(void) {
     net_status_t n = net_status();
     radio_t r; radio_get(&r);
     char t[96];
-    snprintf(t, sizeof t, LV_SYMBOL_WIFI "  WiFi  (%s)", n.connected ? g_settings.wifi_ssid : "off");
+    snprintf(t, sizeof t, LV_SYMBOL_WIFI "  WiFi  (%s)", n.connected ? n.ssid : "off");
     button(body, t, open_wifi_cb, NULL);
     snprintf(t, sizeof t, LV_SYMBOL_SETTINGS "  K4 Radio  (%s)", r.link == LINK_UP ? "up" : "down");
     button(body, t, open_k4_cb, NULL);

@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef struct {
     char wifi_ssid[33];
@@ -19,6 +20,14 @@ typedef struct {
     uint8_t ptt_enable;    // 1 = pushbutton 2 / jack ring keys PTT (and stops being a mode button)
 } settings_t;
 
+// Saved WiFi networks. g_settings.wifi_ssid/pass is the preferred one (the last one chosen by hand).
+#define KNOWN_MAX 8
+typedef struct { char ssid[33]; char pass[65]; } known_net_t;
+
 extern settings_t g_settings;
+int  settings_known_snapshot(known_net_t out[KNOWN_MAX]);       // thread-safe copy; returns count
+bool settings_known_lookup(const char *ssid, char pass[65]);   // true if saved
+void settings_known_add(const char *ssid, const char *pass);   // save, and make it the preferred network
+void settings_known_forget(const char *ssid);
 void settings_load(void);
 void settings_save(void);

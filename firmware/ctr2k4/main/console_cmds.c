@@ -18,9 +18,7 @@
 
 static int cmd_wifi(int argc, char **argv) {
     if (argc < 2) { printf("usage: wifi \"<ssid>\" [\"<password>\"]\n"); return 1; }
-    strlcpy(g_settings.wifi_ssid, argv[1], sizeof g_settings.wifi_ssid);
-    strlcpy(g_settings.wifi_pass, argc > 2 ? argv[2] : "", sizeof g_settings.wifi_pass);
-    settings_save();
+    settings_known_add(argv[1], argc > 2 ? argv[2] : "");
     net_reconnect();
     printf("WiFi saved (ssid '%s'), connecting...\n", g_settings.wifi_ssid);
     return 0;
@@ -52,9 +50,12 @@ static int cmd_k4port(int argc, char **argv) {
 
 static int cmd_status(int argc, char **argv) {
     net_status_t n = net_status();
-    printf("WiFi : ssid '%s' pass %s  -> %s %s RSSI %d dBm  node %s ch %d\n", g_settings.wifi_ssid,
-           g_settings.wifi_pass[0] ? "(set)" : "(none)", n.connected ? "CONNECTED" : "not connected", n.ip, n.rssi,
-           n.bssid, n.channel);
+    printf("WiFi : %s '%s' %s RSSI %d dBm  node %s ch %d  (preferred '%s')\n", n.connected ? "CONNECTED" : "not connected",
+           n.ssid, n.ip, n.rssi, n.bssid, n.channel, g_settings.wifi_ssid);
+    known_net_t k[KNOWN_MAX]; int nk = settings_known_snapshot(k);
+    printf("Saved: ");
+    for (int i = 0; i < nk; i++) printf("'%s'%s", k[i].ssid, i < nk - 1 ? ", " : "\n");
+    if (!nk) printf("(none)\n");
     printf("K4   : %s:%u password %s\n", g_settings.k4_host[0] ? g_settings.k4_host : "(unset)",
            g_settings.k4_port, g_settings.k4_pass[0] ? "(set)" : "(none)");
     printf("LCD  : invert=%u bgr=%u flip=%u backlight=%u%%\n", g_settings.lcd_invert, g_settings.lcd_bgr, g_settings.lcd_flip, g_settings.backlight);
