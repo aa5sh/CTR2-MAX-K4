@@ -30,6 +30,10 @@ typedef struct {
     int pc;                   // PC value
     char pc_range;            // L (0.1 W units), H (watts) or X
     int ks;                   // keyer speed, WPM
+    int cw_pitch;             // CW sidetone pitch, Hz (0 = unknown)
+    char kp_mode;             // keyer: 'A' or 'B' (0 = unknown)
+    bool kp_reverse;          // paddles reversed
+    int kp_weight;            // keying weight, 90-125 (100 = normal)
     int cp;                   // compression
     int mg;                   // mic gain
     int band;                 // BN, main

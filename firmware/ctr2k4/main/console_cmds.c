@@ -5,6 +5,8 @@
 #include "display.h"
 #include "k4link.h"
 #include "radio.h"
+#include "keyer.h"
+#include "sidetone.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +125,51 @@ static int cmd_trace(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_cw(int argc, char **argv) {
+    if (argc >= 3) {
+        const char *w = argv[1]; int v = atoi(argv[2]);
+        if (!strcmp(w, "tx")) { g_settings.cw_tx = v ? 1 : 0; keyer_set_tx(v); }
+        else if (!strcmp(w, "tone")) {   // set on the radio; the local value is the fallback
+            g_settings.cw_tone = v;
+            char b[16]; snprintf(b, sizeof b, "CW%02d;", v / 10); k4link_send(b); k4link_send("CW;");
+        }
+        else if (!strcmp(w, "vol")) g_settings.cw_vol = v;
+        else if (!strcmp(w, "rev") || !strcmp(w, "mode")) {
+            if (!strcmp(w, "rev")) g_settings.cw_reverse = v ? 1 : 0;
+            else g_settings.cw_mode_b = (argv[2][0] == 'b' || argv[2][0] == 'B');
+            radio_t r; radio_get(&r);
+            char b[16]; snprintf(b, sizeof b, "KP%c%c%03d;", g_settings.cw_mode_b ? 'B' : 'A',
+                                 g_settings.cw_reverse ? 'R' : 'N', r.kp_weight ? r.kp_weight : 100);
+            k4link_send(b); k4link_send("KP;");
+        }
+        else if (!strcmp(w, "kzl")) { char b[16]; snprintf(b, sizeof b, "KZL%04d;", v); k4link_send(b); }
+        else { printf("unknown cw setting\n"); return 1; }
+        sidetone_set(g_settings.cw_tone, g_settings.cw_vol);
+        settings_save();
+    }
+    unsigned e, d; keyer_stats(&e, &d);
+    radio_t r; radio_get(&r);
+    printf("CW: keying to K4 %s | vol %u | PTT on btn2/ring %s\n", keyer_tx() ? "ON" : "off", g_settings.cw_vol,
+           g_settings.ptt_enable ? "ON" : "off");
+    if (r.link == LINK_UP && r.kp_mode)
+        printf("    from radio: %d WPM, pitch %d Hz, iambic %c, paddles %s, weight %d\n", r.ks, r.cw_pitch, r.kp_mode,
+               r.kp_reverse ? "reversed" : "normal", r.kp_weight);
+    else
+        printf("    local fallback: pitch %u Hz, iambic %c, paddles %s\n", g_settings.cw_tone,
+               g_settings.cw_mode_b ? 'B' : 'A', g_settings.cw_reverse ? "reversed" : "normal");
+    printf("    %u KZ elements sent, %u dropped\n", e, d);
+    if (argc < 3) printf("usage: cw tx 0|1 | cw tone <Hz> | cw vol <0-100> | cw rev 0|1 | cw mode a|b | cw kzl <ms>\n");
+    return 0;
+}
+
+static int cmd_ptt(int argc, char **argv) {
+    if (argc < 2) { printf("usage: ptt 0|1  (1 = pushbutton 2 / KEY-PTT ring keys the K4; also needs cw tx 1)\n"); return 1; }
+    g_settings.ptt_enable = atoi(argv[1]) ? 1 : 0;
+    settings_save();
+    printf("PTT on button 2 / ring: %s\n", g_settings.ptt_enable ? "ON" : "off");
+    return 0;
+}
+
 static int cmd_reboot(int argc, char **argv) { esp_restart(); return 0; }
 
 void console_start(void) {
@@ -144,6 +191,8 @@ void console_start(void) {
         { .command = "k4stat", .help = "show K4 link and radio state", .func = cmd_k4stat },
         { .command = "cat",    .help = "cat <CMD;>  send a raw CAT command to the K4", .func = cmd_cat },
         { .command = "trace",  .help = "trace <0|1>  print CAT traffic to/from the K4", .func = cmd_trace },
+        { .command = "cw",     .help = "cw [tx|tone|vol|rev|mode|kzl] <value>  CW keyer settings", .func = cmd_cw },
+        { .command = "ptt",    .help = "ptt 0|1  use pushbutton 2 / jack ring as PTT", .func = cmd_ptt },
         { .command = "reboot", .help = "restart", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) esp_console_cmd_register(&cmds[i]);

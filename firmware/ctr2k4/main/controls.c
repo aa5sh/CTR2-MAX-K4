@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "k4link.h"
+#include "settings.h"
 #include <stdio.h>
 #include <string.h>
 #include "esp_timer.h"
@@ -124,6 +125,7 @@ void controls_handle(const input_event_t *ev) {
         fn = ev->type == EV_TURN ? m->turn : ev->type == EV_PUSH_TURN ? m->push_turn :
              ev->type == EV_SHORT ? m->press : m->hold;
     } else {
+        if (ev->src == SRC_BTN2 && g_settings.ptt_enable) return;   // button 2 is PTT
         const button_map_t *m = &buttons[ev->src - SRC_BTN1];
         fn = ev->type == EV_SHORT ? m->press : ev->type == EV_LONG ? m->hold : FN_NONE;
     }

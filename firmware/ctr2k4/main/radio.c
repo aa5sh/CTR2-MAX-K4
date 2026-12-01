@@ -98,6 +98,10 @@ void radio_apply(const char *c) {
     else if (pre(&p, "SB")) R.sub_on = p[0] == '1';
     else if (pre(&p, "XT")) R.main.xit = p[0] == '1';
     else if (pre(&p, "KS")) { v = num(p, &ok); if (ok) R.ks = v; }
+    else if (pre(&p, "CW") && isdigit((unsigned char)p[0])) { v = num(p, &ok); if (ok) R.cw_pitch = v * 10; }
+    else if (pre(&p, "KP") && strlen(p) >= 5) {   // KPionnn: iambic A/B, paddles N/R, weight
+        R.kp_mode = p[0]; R.kp_reverse = p[1] == 'R'; R.kp_weight = atoi(p + 2);
+    }
     else if (pre(&p, "CP")) { v = num(p, &ok); if (ok) R.cp = v; }
     else if (pre(&p, "MG")) { v = num(p, &ok); if (ok) R.mg = v; }
     else if (pre(&p, "VT") && *p != '$') { if (isdigit((unsigned char)p[0])) R.vt = p[0] - '0'; }

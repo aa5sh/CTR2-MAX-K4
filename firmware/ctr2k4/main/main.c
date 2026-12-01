@@ -17,6 +17,8 @@
 #include "controls.h"
 #include "ui.h"
 #include "console_cmds.h"
+#include "sidetone.h"
+#include "keyer.h"
 
 static const char *TAG = "main";
 
@@ -50,9 +52,6 @@ void app_main(void) {
     esp_log_level_set("wifi", ESP_LOG_WARN);
     settings_load();
 
-    // Keep the speaker amplifier off until the sidetone exists (stage 4)
-    gpio_set_direction(PIN_AMP_EN, GPIO_MODE_OUTPUT);
-    gpio_set_level(PIN_AMP_EN, 1);
 
     radio_init();
     i2c_master_bus_handle_t bus = i2c_init();
@@ -61,6 +60,8 @@ void app_main(void) {
     ui_init();
     inputs_init(bus);
     controls_init();
+    if (!sidetone_init(bus)) ESP_LOGE(TAG, "sidetone unavailable");
+    keyer_init();
     net_init();
     k4link_start();
     console_start();
@@ -82,7 +83,7 @@ void app_main(void) {
             t_render = t;
             radio_t r; radio_get(&r);
             net_status_t n = net_status();
-            ui_render(&r, controls_vfo_a(&r), controls_step_hz(), n.connected, n.rssi);
+            ui_render(&r, controls_vfo_a(&r), controls_step_hz(), n.connected, n.rssi, keyer_tx());
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }

@@ -107,7 +107,7 @@ static void on_payload(const uint8_t *p, size_t len, void *vctx) {
 // Seed queries after the RDY dump, plus auto-report enables
 static const char *SEED[] = {
     "IF;", "FA;", "FB;", "MD;", "MD$;", "BW;", "BW$;", "IS;", "AG;", "AG$;", "RG;", "RG$;",
-    "PC;", "KS;", "CP;", "MG;", "FT;", "SB;", "BN;", "VT;", "GT;", "NB;", "NR;", "NA;", "RT;", "XT;", "RO;",
+    "PC;", "KS;", "CW;", "KP;", "CP;", "MG;", "FT;", "SB;", "BN;", "VT;", "GT;", "NB;", "NR;", "NA;", "RT;", "XT;", "RO;",
     "SMH1;", "TM1;", "SMH;", "SMH$;",
 };
 

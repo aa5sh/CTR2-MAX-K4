@@ -14,7 +14,7 @@
 #define COL_TX      lv_color_hex(0xF85149)
 #define COL_INFO    lv_color_hex(0x58A6FF)
 
-static lv_obj_t *lbl_wifi, *lbl_link, *lbl_freq, *lbl_mode, *lbl_band, *lbl_step, *lbl_vfob, *lbl_flags;
+static lv_obj_t *lbl_cw, *lbl_wifi, *lbl_link, *lbl_freq, *lbl_mode, *lbl_band, *lbl_step, *lbl_vfob, *lbl_flags;
 static lv_obj_t *bar_s, *lbl_s, *bar_sub, *lbl_event;
 static lv_obj_t *knob_name[4], *knob_val[4], *key_led[4];
 
@@ -69,6 +69,8 @@ void ui_init(void) {
     // Status bar
     lbl_link = label(scr, &lv_font_montserrat_14, COL_WARN, "K4 --");
     lv_obj_set_pos(lbl_link, 6, 3);
+    lbl_cw = label(scr, &lv_font_montserrat_14, COL_DIM, "CW TX off");
+    lv_obj_align(lbl_cw, LV_ALIGN_TOP_MID, 14, 3);
     lbl_wifi = label(scr, &lv_font_montserrat_14, COL_WARN, LV_SYMBOL_WIFI " --");
     lv_obj_align(lbl_wifi, LV_ALIGN_TOP_RIGHT, -6, 3);
 
@@ -130,7 +132,7 @@ static void smeter_text(int dbm, char *b, size_t n) {
     else snprintf(b, n, "S9+%d", dbm + 73);
 }
 
-void ui_render(const radio_t *r, uint32_t fa, int step_hz, bool wifi, int rssi) {
+void ui_render(const radio_t *r, uint32_t fa, int step_hz, bool wifi, int rssi, bool cw_tx) {
     char b[48];
     lvgl_port_lock(0);
     // Status bar
@@ -141,6 +143,9 @@ void ui_render(const radio_t *r, uint32_t fa, int step_hz, bool wifi, int rssi) 
     snprintf(b, sizeof b, "%s%s", up ? "K4 " LV_SYMBOL_OK : r->link_text, r->tx ? "   TX" : "");
     set_text(lbl_link, b);
     lv_obj_set_style_text_color(lbl_link, r->tx ? COL_TX : up ? COL_ACCENT : COL_WARN, 0);
+
+    set_text(lbl_cw, cw_tx ? "CW TX ON" : "CW TX off");
+    lv_obj_set_style_text_color(lbl_cw, cw_tx ? COL_TX : COL_DIM, 0);
 
     // VFO
     if (up && fa) {
