@@ -3,11 +3,14 @@
 #include "settings.h"
 #include "net.h"
 #include "display.h"
+#include "k4link.h"
+#include "radio.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_console.h"
 #include "esp_system.h"
+#include "esp_log.h"
 #include "esp_heap_caps.h"
 
 static int cmd_wifi(int argc, char **argv) {
@@ -21,12 +24,26 @@ static int cmd_wifi(int argc, char **argv) {
 }
 
 static int cmd_k4(int argc, char **argv) {
-    if (argc < 3) { printf("usage: k4 <host-or-ip> \"<k4-remote-password>\" [port, default 9205]\n"); return 1; }
+    if (argc < 2) {
+        printf("usage: k4 <host-or-ip> [port, default 9200] [\"<password>\"]\n"
+               "  9200 = plain CAT (recommended, no password)\n  9205 = remote protocol (needs the K4 server password)\n");
+        return 1;
+    }
     strlcpy(g_settings.k4_host, argv[1], sizeof g_settings.k4_host);
-    strlcpy(g_settings.k4_pass, argv[2], sizeof g_settings.k4_pass);
-    g_settings.k4_port = argc > 3 ? atoi(argv[3]) : 9205;
+    g_settings.k4_port = argc > 2 ? atoi(argv[2]) : 9200;
+    if (argc > 3) strlcpy(g_settings.k4_pass, argv[3], sizeof g_settings.k4_pass);
     settings_save();
+    k4link_restart();
     printf("K4 saved: %s:%u (password %zu chars)\n", g_settings.k4_host, g_settings.k4_port, strlen(g_settings.k4_pass));
+    return 0;
+}
+
+static int cmd_k4port(int argc, char **argv) {
+    if (argc < 2) { printf("usage: k4port <port>   9205 = remote protocol (password), 9200 = plain CAT\n"); return 1; }
+    g_settings.k4_port = atoi(argv[1]);
+    settings_save();
+    k4link_restart();
+    printf("K4 port %u (%s)\n", g_settings.k4_port, g_settings.k4_port == 9205 ? "remote protocol" : "plain CAT");
     return 0;
 }
 
@@ -43,7 +60,7 @@ static int cmd_status(int argc, char **argv) {
 }
 
 static int cmd_k4test(int argc, char **argv) {
-    if (!g_settings.k4_host[0]) { printf("set the K4 first: k4 <host> <password>\n"); return 1; }
+    if (!g_settings.k4_host[0]) { printf("set the K4 first: k4 <host> [port]\n"); return 1; }
     if (!net_status().connected) { printf("WiFi not connected\n"); return 1; }
     printf("TCP connect to %s:%u ... ", g_settings.k4_host, g_settings.k4_port); fflush(stdout);
     int e = net_tcp_probe(g_settings.k4_host, g_settings.k4_port, 3000);
@@ -76,6 +93,36 @@ static int cmd_flip(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_k4stat(int argc, char **argv) {
+    radio_t r; radio_get(&r);
+    unsigned c, a, p, rtt; k4link_stats(&c, &a, &p, &rtt);
+    printf("Link : %s (%d)  ping %u ms\n", r.link_text, r.link, rtt);
+    printf("Rx   : %u CAT, %u audio, %u pan frames\n", c, a, p);
+    printf("VFO  : A %lu  B %lu  mode %s/%s  band %s  split %d sub %d tx %d\n", (unsigned long)r.vfo_a,
+           (unsigned long)r.vfo_b, radio_mode_name(r.main.mode), radio_mode_name(r.sub.mode), radio_band_name(r.band),
+           r.split, r.sub_on, r.tx);
+    printf("Main : AF %d RF -%d BW %d IS %d SMH %d dBm  NB %d NR %d ANF %d\n", r.main.af, r.main.rg, r.main.bw_10hz * 10,
+           r.main.is_10hz * 10, r.main.smh_dbm, r.main.nb, r.main.nr, r.main.na);
+    printf("Sub  : AF %d RF -%d BW %d SMH %d dBm\n", r.sub.af, r.sub.rg, r.sub.bw_10hz * 10, r.sub.smh_dbm);
+    printf("TX   : PC %d%c KS %d CP %d MG %d  TM alc %d cmp %d fwd %d swr %d\n", r.pc, r.pc_range, r.ks, r.cp, r.mg,
+           r.tm_alc, r.tm_cmp, r.tm_fwd, r.tm_swr10);
+    if (r.err_text[0]) printf("Last error: %s\n", r.err_text);
+    return 0;
+}
+
+static int cmd_cat(int argc, char **argv) {
+    if (argc < 2) { printf("usage: cat <CMD;>   e.g. cat FA;\n"); return 1; }
+    printf(k4link_send(argv[1]) ? "sent\n" : "link down\n");
+    return 0;
+}
+
+static int cmd_trace(int argc, char **argv) {
+    bool on = argc > 1 && atoi(argv[1]);
+    esp_log_level_set("k4link", on ? ESP_LOG_DEBUG : ESP_LOG_INFO);
+    printf("CAT trace %s (S-meter/keepalive lines hidden)\n", on ? "ON" : "OFF");
+    return 0;
+}
+
 static int cmd_reboot(int argc, char **argv) { esp_restart(); return 0; }
 
 void console_start(void) {
@@ -87,12 +134,16 @@ void console_start(void) {
     esp_console_register_help_command();
     const esp_console_cmd_t cmds[] = {
         { .command = "wifi",   .help = "wifi \"<ssid>\" [\"<password>\"]  set WiFi and connect", .func = cmd_wifi },
-        { .command = "k4",     .help = "k4 <host> \"<password>\" [port]  set K4 remote server (default port 9205)", .func = cmd_k4 },
+        { .command = "k4",     .help = "k4 <host> [port] [\"<password>\"]  set the K4 (default port 9200 plain CAT)", .func = cmd_k4 },
+        { .command = "k4port", .help = "k4port <port>  9205 remote protocol, 9200 plain CAT", .func = cmd_k4port },
         { .command = "status", .help = "show WiFi/K4/LCD status", .func = cmd_status },
         { .command = "k4test", .help = "test TCP reachability of the K4 port", .func = cmd_k4test },
         { .command = "lcd",    .help = "lcd <invert 0|1> <bgr 0|1>  fix display colours (reboots)", .func = cmd_lcd },
         { .command = "flip",   .help = "flip <0|1>  rotate display 180 degrees (reboots)", .func = cmd_flip },
         { .command = "bl",     .help = "bl <0-100>  backlight", .func = cmd_bl },
+        { .command = "k4stat", .help = "show K4 link and radio state", .func = cmd_k4stat },
+        { .command = "cat",    .help = "cat <CMD;>  send a raw CAT command to the K4", .func = cmd_cat },
+        { .command = "trace",  .help = "trace <0|1>  print CAT traffic to/from the K4", .func = cmd_trace },
         { .command = "reboot", .help = "restart", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) esp_console_cmd_register(&cmds[i]);

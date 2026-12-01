@@ -1,11 +1,10 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include "radio.h"
 
 void ui_init(void);
-// Every ui_* call takes the LVGL lock itself.
-void ui_set_freq(uint32_t hz);
-void ui_set_knob(int k, const char *name, const char *value);   // k = 0..3 (A-D)
+// Redraw from a radio snapshot. Only labels whose text changed are touched.
+void ui_render(const radio_t *r, uint32_t vfo_a_display, int step_hz, bool wifi, int rssi);
 void ui_set_event(const char *text);
-void ui_set_net(bool wifi, int rssi, const char *k4);
 void ui_set_keys(uint8_t keybits);

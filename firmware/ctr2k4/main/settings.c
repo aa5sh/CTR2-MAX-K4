@@ -19,7 +19,7 @@ void settings_load(void) {
         nvs_flash_erase(); nvs_flash_init();
     }
     memset(&g_settings, 0, sizeof g_settings);
-    g_settings.k4_port = 9205; g_settings.lcd_invert = 1; g_settings.lcd_bgr = 1; g_settings.backlight = 80; g_settings.lcd_flip = 1;
+    g_settings.k4_port = 9200; g_settings.lcd_invert = 1; g_settings.lcd_bgr = 1; g_settings.backlight = 80; g_settings.lcd_flip = 1;
     nvs_handle_t h;
     if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return;
     get_str(h, "ssid", g_settings.wifi_ssid, sizeof g_settings.wifi_ssid);
