@@ -1,0 +1,6 @@
+dependencies:
+  idf: ">=6.0"
+  espressif/esp_lcd_ili9341: "^2.0"
+  espressif/esp_lcd_touch_ft5x06: "^1.0"
+  espressif/esp_lvgl_port: "^2.4"
+  lvgl/lvgl: "^9.2"
