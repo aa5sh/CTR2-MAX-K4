@@ -4,9 +4,12 @@
 #include <stdlib.h>
 #include <errno.h>
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
 
@@ -15,28 +18,111 @@ static volatile bool connected;
 static char ip[16];
 static bool started;
 static volatile bool scanning;
+static TaskHandle_t conn_task;
+static char joined_bssid[18];
+
+// Nodes that refused us are skipped for a while, so we fall back to the next strongest
+#define BAD_MAX 4
+#define BAD_MS  (10 * 60 * 1000)
+static struct { uint8_t bssid[6]; int64_t until; } bad[BAD_MAX];
+static uint8_t trying[6];
+static bool trying_set, got_ip_since_try;
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+static bool is_bad(const uint8_t *b) {
+    for (int i = 0; i < BAD_MAX; i++) if (bad[i].until > now_ms() && !memcmp(bad[i].bssid, b, 6)) return true;
+    return false;
+}
+static void mark_bad(const uint8_t *b) {
+    int slot = 0;
+    for (int i = 0; i < BAD_MAX; i++) if (bad[i].until < bad[slot].until) slot = i;
+    memcpy(bad[slot].bssid, b, 6); bad[slot].until = now_ms() + BAD_MS;
+    ESP_LOGW(TAG, "skipping node %02x:%02x:%02x:%02x:%02x:%02x for 10 min (it refused us)", b[0], b[1], b[2], b[3], b[4], b[5]);
+}
+
+// Connection policy for mesh networks: before each connect, scan and pick the strongest node
+// advertising our SSID, then lock to that node's BSSID. (The ESP32's built-in choice kept joining
+// a -84 dBm node while a -53 dBm node was in range.) Roaming hints (11k/v) are off so the mesh
+// can't steer us away; Settings > WiFi > "Rejoin strongest node" re-runs the choice.
+static void kick(void) { if (conn_task) xTaskNotifyGive(conn_task); }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        if (g_settings.wifi_ssid[0]) esp_wifi_connect();
+        kick();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        wifi_event_sta_connected_t *c = data;
+        snprintf(joined_bssid, sizeof joined_bssid, "%02x:%02x:%02x:%02x:%02x:%02x", c->bssid[0], c->bssid[1],
+                 c->bssid[2], c->bssid[3], c->bssid[4], c->bssid[5]);
+        ESP_LOGI(TAG, "joined node %s ch %d", joined_bssid, c->channel);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *d = data;
+        ESP_LOGW(TAG, "left node %02x:%02x:%02x:%02x:%02x:%02x reason %d rssi %d", d->bssid[0], d->bssid[1], d->bssid[2],
+                 d->bssid[3], d->bssid[4], d->bssid[5], d->reason, d->rssi);
+        bool was_connected = connected;
         connected = false; ip[0] = 0;
-        if (g_settings.wifi_ssid[0] && !scanning) esp_wifi_connect();   // keep retrying
+        // Refused before we ever got an IP: auth/assoc failure on that node
+        if (trying_set && !got_ip_since_try && !was_connected && !memcmp(d->bssid, trying, 6)) { mark_bad(trying); trying_set = false; }
+        if (!scanning) kick();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
         snprintf(ip, sizeof ip, IPSTR, IP2STR(&e->ip_info.ip));
         connected = true;
+        got_ip_since_try = true;
         ESP_LOGI(TAG, "got IP %s", ip);
     }
 }
 
-static void apply_config(void) {
+static void set_config(const uint8_t *bssid, uint8_t channel) {
     wifi_config_t wc = {0};
     strlcpy((char *)wc.sta.ssid, g_settings.wifi_ssid, sizeof wc.sta.ssid);
     strlcpy((char *)wc.sta.password, g_settings.wifi_pass, sizeof wc.sta.password);
     wc.sta.threshold.authmode = g_settings.wifi_pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wc.sta.pmf_cfg.capable = true;
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    if (bssid) { wc.sta.bssid_set = 1; memcpy(wc.sta.bssid, bssid, 6); wc.sta.channel = channel; }
     esp_wifi_set_config(WIFI_IF_STA, &wc);
+}
+
+// Scan and return the strongest node advertising our SSID
+static bool best_node(uint8_t bssid[6], uint8_t *channel, int *rssi) {
+    wifi_scan_config_t sc = { .ssid = (uint8_t *)g_settings.wifi_ssid };
+    scanning = true;
+    bool ok = false;
+    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+        uint16_t n = 0; esp_wifi_scan_get_ap_num(&n);
+        wifi_ap_record_t *r = calloc(n ? n : 1, sizeof *r);
+        if (r && esp_wifi_scan_get_ap_records(&n, r) == ESP_OK) {
+            for (int i = 0; i < n; i++) {
+                if (strcmp((char *)r[i].ssid, g_settings.wifi_ssid) || is_bad(r[i].bssid)) continue;
+                if (!ok || r[i].rssi > *rssi) { memcpy(bssid, r[i].bssid, 6); *channel = r[i].primary; *rssi = r[i].rssi; ok = true; }
+            }
+        }
+        free(r);
+    }
+    scanning = false;
+    return ok;
+}
+
+static void connect_task(void *arg) {
+    int backoff = 1000;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!g_settings.wifi_ssid[0] || connected) continue;
+        uint8_t bssid[6], ch = 0; int rssi = 0;
+        if (best_node(bssid, &ch, &rssi)) {
+            ESP_LOGI(TAG, "strongest node %02x:%02x:%02x:%02x:%02x:%02x ch %d %d dBm",
+                     bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], ch, rssi);
+            set_config(bssid, ch);
+            memcpy(trying, bssid, 6); trying_set = true; got_ip_since_try = false;
+            backoff = 1000;
+        } else {
+            set_config(NULL, 0);   // not seen in the scan: let the driver search
+        }
+        esp_wifi_connect();
+        // If this attempt fails, the disconnect event kicks us again; space retries out
+        vTaskDelay(pdMS_TO_TICKS(backoff));
+        if (backoff < 8000) backoff *= 2;
+    }
 }
 
 void net_init(void) {
@@ -49,19 +135,17 @@ void net_init(void) {
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_mode(WIFI_MODE_STA);
-    // Always start the radio so Settings can scan, even before an SSID is set
-    if (g_settings.wifi_ssid[0]) apply_config();
-    else ESP_LOGW(TAG, "no SSID set; use Settings > WiFi");
+    if (!g_settings.wifi_ssid[0]) ESP_LOGW(TAG, "no SSID set; use Settings > WiFi");
+    xTaskCreatePinnedToCore(connect_task, "wificonn", 4096, NULL, 5, &conn_task, 0);
     esp_wifi_set_ps(WIFI_PS_NONE);   // low latency matters more than power for CW
-    esp_wifi_start();
+    esp_wifi_start();                // always started, so Settings can scan before an SSID is set
     started = true;
 }
 
 void net_reconnect(void) {
-    apply_config();
-    if (!started) { esp_wifi_set_ps(WIFI_PS_NONE); esp_wifi_start(); started = true; return; }
-    if (connected) esp_wifi_disconnect();   // the disconnect handler reconnects with the new config
-    else esp_wifi_connect();
+    // New credentials, or "rejoin strongest node": drop the link; the disconnect event re-runs the choice
+    if (connected) esp_wifi_disconnect();
+    else kick();
 }
 
 int net_scan(net_ap_t *out, int max) {
@@ -88,7 +172,7 @@ int net_scan(net_ap_t *out, int max) {
         free(recs);
     }
     scanning = false;
-    if (g_settings.wifi_ssid[0] && !connected) esp_wifi_connect();
+    if (g_settings.wifi_ssid[0] && !connected) kick();
     return n;
 }
 
@@ -96,7 +180,12 @@ net_status_t net_status(void) {
     net_status_t s = { .connected = connected, .rssi = 0 };
     strlcpy(s.ip, ip, sizeof s.ip);
     wifi_ap_record_t ap;
-    if (connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) s.rssi = ap.rssi;
+    if (connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        s.rssi = ap.rssi;
+        s.channel = ap.primary;
+        snprintf(s.bssid, sizeof s.bssid, "%02x:%02x:%02x:%02x:%02x:%02x",
+                 ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+    }
     return s;
 }
 

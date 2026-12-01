@@ -13,6 +13,7 @@
 #include "esp_console.h"
 #include "esp_system.h"
 #include "esp_log.h"
+#include "esp_wifi.h"
 #include "esp_heap_caps.h"
 
 static int cmd_wifi(int argc, char **argv) {
@@ -51,8 +52,9 @@ static int cmd_k4port(int argc, char **argv) {
 
 static int cmd_status(int argc, char **argv) {
     net_status_t n = net_status();
-    printf("WiFi : ssid '%s' pass %s  -> %s %s RSSI %d dBm\n", g_settings.wifi_ssid,
-           g_settings.wifi_pass[0] ? "(set)" : "(none)", n.connected ? "CONNECTED" : "not connected", n.ip, n.rssi);
+    printf("WiFi : ssid '%s' pass %s  -> %s %s RSSI %d dBm  node %s ch %d\n", g_settings.wifi_ssid,
+           g_settings.wifi_pass[0] ? "(set)" : "(none)", n.connected ? "CONNECTED" : "not connected", n.ip, n.rssi,
+           n.bssid, n.channel);
     printf("K4   : %s:%u password %s\n", g_settings.k4_host[0] ? g_settings.k4_host : "(unset)",
            g_settings.k4_port, g_settings.k4_pass[0] ? "(set)" : "(none)");
     printf("LCD  : invert=%u bgr=%u flip=%u backlight=%u%%\n", g_settings.lcd_invert, g_settings.lcd_bgr, g_settings.lcd_flip, g_settings.backlight);
@@ -170,6 +172,21 @@ static int cmd_ptt(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_wifiscan(int argc, char **argv) {
+    wifi_scan_config_t sc = {0};
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) { printf("scan failed\n"); return 1; }
+    uint16_t n = 0; esp_wifi_scan_get_ap_num(&n);
+    wifi_ap_record_t *r = calloc(n ? n : 1, sizeof *r);
+    esp_wifi_scan_get_ap_records(&n, r);
+    for (int i = 0; i < n; i++)
+        printf("%-32s %02x:%02x:%02x:%02x:%02x:%02x ch %2d %4d dBm auth %d pairwise %d phy %s%s%s\n", (char *)r[i].ssid,
+               r[i].bssid[0], r[i].bssid[1], r[i].bssid[2], r[i].bssid[3], r[i].bssid[4], r[i].bssid[5], r[i].primary,
+               r[i].rssi, r[i].authmode, r[i].pairwise_cipher, r[i].phy_11b ? "b" : "", r[i].phy_11g ? "g" : "",
+               r[i].phy_11n ? "n" : "");
+    free(r);
+    return 0;
+}
+
 static int cmd_reboot(int argc, char **argv) { esp_restart(); return 0; }
 
 void console_start(void) {
@@ -193,6 +210,7 @@ void console_start(void) {
         { .command = "trace",  .help = "trace <0|1>  print CAT traffic to/from the K4", .func = cmd_trace },
         { .command = "cw",     .help = "cw [tx|tone|vol|rev|mode|kzl] <value>  CW keyer settings", .func = cmd_cw },
         { .command = "ptt",    .help = "ptt 0|1  use pushbutton 2 / jack ring as PTT", .func = cmd_ptt },
+        { .command = "wifiscan", .help = "list every 2.4 GHz access point heard", .func = cmd_wifiscan },
         { .command = "reboot", .help = "restart", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) esp_console_cmd_register(&cmds[i]);

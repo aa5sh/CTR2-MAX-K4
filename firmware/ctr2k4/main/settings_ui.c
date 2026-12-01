@@ -206,15 +206,19 @@ static void scan_cb(lv_event_t *e) {
     text(wifi_list, "Scanning...", NULL);
     xTaskCreate(scan_task, "wscan", 4096, NULL, 4, NULL);
 }
+static void rejoin_cb(lv_event_t *e) { net_reconnect(); k4link_restart(); go(page_wifi); }
 static void page_wifi(void) {
-    char t[96];
+    char t[160];
     lv_obj_t *body = page_begin("WiFi", true);
     net_status_t n = net_status();
-    snprintf(t, sizeof t, "%s\n%s %s  %d dBm", g_settings.wifi_ssid[0] ? g_settings.wifi_ssid : "(no network set)",
-             n.connected ? "Connected" : "Not connected", n.ip, n.rssi);
+    if (n.connected)
+        snprintf(t, sizeof t, "%s\nConnected %s  %d dBm\nNode %s  ch %d", g_settings.wifi_ssid, n.ip, n.rssi, n.bssid, n.channel);
+    else
+        snprintf(t, sizeof t, "%s\nNot connected", g_settings.wifi_ssid[0] ? g_settings.wifi_ssid : "(no network set)");
     wifi_status = text(body, t, &lv_font_montserrat_14);
     if (n.connected && n.rssi < -75) text(body, "Weak signal: CW timing and tuning may lag. Move the CTR2 or the access point closer.", &lv_font_montserrat_10);
     button(body, LV_SYMBOL_REFRESH " Scan for networks", scan_cb, NULL);
+    if (n.connected) button(body, LV_SYMBOL_LOOP " Rejoin strongest node", rejoin_cb, NULL);
     wifi_list = lv_obj_create(body);   // flex column of network buttons
     lv_obj_set_size(wifi_list, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(wifi_list, 2, 0);

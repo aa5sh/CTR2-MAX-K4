@@ -3,6 +3,7 @@
 #include "controls.h"
 #include "k4link.h"
 #include "settings_ui.h"
+#include "settings.h"
 #include <stdio.h>
 #include <string.h>
 #include "esp_lvgl_port.h"
@@ -19,7 +20,7 @@
 
 static lv_obj_t *scr_main;
 static lv_obj_t *lbl_cw, *lbl_wifi, *lbl_link, *lbl_freq, *lbl_mode, *lbl_band, *lbl_step, *lbl_vfob, *lbl_flags;
-static lv_obj_t *lbl_event, *knob_name[4], *knob_val[4], *key_led[4];
+static lv_obj_t *knob_name[4], *knob_val[4], *key_led[4], *btn_lbl[4];
 // meter rows
 #define MROWS 4
 static lv_obj_t *m_lbl[MROWS], *m_bar[MROWS], *m_val[MROWS], *m_scale;
@@ -206,22 +207,28 @@ void ui_init(void) {
 
     // Knob panels like the hardware: A over B on the left, C over D on the right
     for (int k = 0; k < 4; k++) {
-        lv_obj_t *p = panel(scr, 4 + (k / 2) * 118, 164 + (k % 2) * 59, 114, 56);
+        lv_obj_t *p = panel(scr, 4 + (k / 2) * 118, 164 + (k % 2) * 55, 114, 52);
         knob_name[k] = label(p, &lv_font_montserrat_10, COL_DIM, "");
         knob_val[k] = label(p, &lv_font_montserrat_28, COL_TEXT, "--");
         lv_obj_align(knob_val[k], LV_ALIGN_BOTTOM_RIGHT, 0, 4);
     }
 
-    // Bottom: last input + key indicators
-    lv_obj_t *ev = panel(scr, 4, 283, 232, 34);
-    lbl_event = label(ev, &lv_font_montserrat_14, COL_TEXT, "Ready");
-    lv_obj_align(lbl_event, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_width(lbl_event, 140);
-    lv_label_set_long_mode(lbl_event, LV_LABEL_LONG_MODE_DOTS);
+    // Bottom strip laid out like the hardware: buttons 1/2 on the left, 3/4 on the right,
+    // key indicators between them
+    lv_obj_t *ev = panel(scr, 4, 274, 232, 44);
+    lv_obj_set_style_pad_all(ev, 3, 0);
+    for (int i = 0; i < 4; i++) {
+        btn_lbl[i] = label(ev, &lv_font_montserrat_14, COL_TEXT, "");
+        lv_obj_set_width(btn_lbl[i], 82);
+        lv_label_set_long_mode(btn_lbl[i], LV_LABEL_LONG_MODE_CLIP);
+        bool right = i >= 2;
+        lv_obj_set_style_text_align(btn_lbl[i], right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_align(btn_lbl[i], right ? LV_ALIGN_TOP_RIGHT : LV_ALIGN_TOP_LEFT, 0, (i % 2) ? 20 : 1);
+    }
     static const char *keys[4] = {"DIT", "DAH", "KEY", "PTT"};
     for (int i = 0; i < 4; i++) {
         key_led[i] = label(ev, &lv_font_montserrat_10, COL_DIM, keys[i]);
-        lv_obj_align(key_led[i], LV_ALIGN_RIGHT_MID, -(3 - i) * 22, 0);
+        lv_obj_align(key_led[i], LV_ALIGN_TOP_MID, (i % 2) ? 14 : -14, (i / 2) ? 22 : 3);
     }
 
     // Popup (value / mode / band changes)
@@ -326,6 +333,14 @@ void ui_render(const radio_t *r, uint32_t fa, int step_hz, bool wifi, int rssi, 
         meter_hide(3);
     }
 
+    // Button legend (press function; button 2 is PTT while PTT is enabled)
+    for (int i = 0; i < 4; i++) {
+        int fn = controls_button_map(i)->press;
+        snprintf(b, sizeof b, "%d %s", i + 1, (i == 1 && g_settings.ptt_enable) ? "PTT" : controls_fn_label(fn));
+        set_text(btn_lbl[i], b);
+        lv_obj_set_style_text_color(btn_lbl[i], (i == 1 && g_settings.ptt_enable) ? COL_TX : COL_TEXT, 0);
+    }
+
     // Knob panels
     for (int k = 0; k < 4; k++) {
         char n[32], v[24];
@@ -336,7 +351,7 @@ void ui_render(const radio_t *r, uint32_t fa, int step_hz, bool wifi, int rssi, 
     lvgl_port_unlock();
 }
 
-void ui_set_event(const char *text) { lvgl_port_lock(0); set_text(lbl_event, text); lvgl_port_unlock(); }
+void ui_set_event(const char *text) { (void)text; }   // the bottom strip now shows the button legend
 
 void ui_set_keys(uint8_t bits) {
     static uint8_t last = 0xFF;
