@@ -6,6 +6,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_log.h"
@@ -18,14 +19,19 @@ static volatile bool connected;
 static char ip[16];
 static bool started;
 static volatile bool scanning;
+static volatile bool ui_scanning;     // a Settings scan is running: pause connection attempts
+static SemaphoreHandle_t scan_mtx;    // one scan at a time (connect loop vs Settings)
 static TaskHandle_t conn_task;
 static char joined_bssid[18];
 
 // Nodes that refused us are skipped for a while, so we fall back to the next strongest
 #define BAD_MAX 4
-#define BAD_MS  (10 * 60 * 1000)
+#define BAD_MS  (3 * 60 * 1000)
+#define BAD_STRIKES 2   // a node may refuse once right after we drop (it still holds our old session)
 static struct { uint8_t bssid[6]; int64_t until; } bad[BAD_MAX];
 static uint8_t trying[6];
+static uint8_t strike_bssid[6];
+static int strikes;
 static bool trying_set, got_ip_since_try;
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 static bool is_bad(const uint8_t *b) {
@@ -36,7 +42,7 @@ static void mark_bad(const uint8_t *b) {
     int slot = 0;
     for (int i = 0; i < BAD_MAX; i++) if (bad[i].until < bad[slot].until) slot = i;
     memcpy(bad[slot].bssid, b, 6); bad[slot].until = now_ms() + BAD_MS;
-    ESP_LOGW(TAG, "skipping node %02x:%02x:%02x:%02x:%02x:%02x for 10 min (it refused us)", b[0], b[1], b[2], b[3], b[4], b[5]);
+    ESP_LOGW(TAG, "skipping node %02x:%02x:%02x:%02x:%02x:%02x for 3 min (it refused us twice)", b[0], b[1], b[2], b[3], b[4], b[5]);
 }
 
 // Connection policy for mesh networks: before each connect, scan and pick the strongest node
@@ -60,13 +66,18 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
         bool was_connected = connected;
         connected = false; ip[0] = 0;
         // Refused before we ever got an IP: auth/assoc failure on that node
-        if (trying_set && !got_ip_since_try && !was_connected && !memcmp(d->bssid, trying, 6)) { mark_bad(trying); trying_set = false; }
+        if (trying_set && !got_ip_since_try && !was_connected && !memcmp(d->bssid, trying, 6)) {
+            if (memcmp(strike_bssid, trying, 6)) { memcpy(strike_bssid, trying, 6); strikes = 0; }
+            if (++strikes >= BAD_STRIKES) { mark_bad(trying); strikes = 0; }
+            trying_set = false;
+        }
         if (!scanning) kick();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
         snprintf(ip, sizeof ip, IPSTR, IP2STR(&e->ip_info.ip));
         connected = true;
         got_ip_since_try = true;
+        strikes = 0;
         ESP_LOGI(TAG, "got IP %s", ip);
     }
 }
@@ -83,30 +94,49 @@ static void set_config(const uint8_t *bssid, uint8_t channel) {
     esp_wifi_set_config(WIFI_IF_STA, &wc);
 }
 
-// Scan and return the strongest node advertising our SSID
+// Scan and return the strongest node advertising our SSID that isn't being skipped.
+// If every node is being skipped, forget the skip list rather than giving up.
+static bool best_node_once(uint8_t bssid[6], uint8_t *channel, int *rssi, bool *seen_any);
 static bool best_node(uint8_t bssid[6], uint8_t *channel, int *rssi) {
+    bool seen = false;
+    if (best_node_once(bssid, channel, rssi, &seen)) return true;
+    if (seen) {
+        ESP_LOGW(TAG, "every node refused us; waiting 10 s, then retrying all of them");
+        memset(bad, 0, sizeof bad);
+        for (int i = 0; i < 50 && !ui_scanning; i++) vTaskDelay(pdMS_TO_TICKS(200));
+        if (ui_scanning) return false;
+        return best_node_once(bssid, channel, rssi, &seen);
+    }
+    return false;
+}
+static bool best_node_once(uint8_t bssid[6], uint8_t *channel, int *rssi, bool *seen_any) {
     wifi_scan_config_t sc = { .ssid = (uint8_t *)g_settings.wifi_ssid };
-    scanning = true;
     bool ok = false;
+    xSemaphoreTake(scan_mtx, portMAX_DELAY);
+    scanning = true;
     if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
         uint16_t n = 0; esp_wifi_scan_get_ap_num(&n);
         wifi_ap_record_t *r = calloc(n ? n : 1, sizeof *r);
         if (r && esp_wifi_scan_get_ap_records(&n, r) == ESP_OK) {
             for (int i = 0; i < n; i++) {
-                if (strcmp((char *)r[i].ssid, g_settings.wifi_ssid) || is_bad(r[i].bssid)) continue;
+                if (strcmp((char *)r[i].ssid, g_settings.wifi_ssid)) continue;
+                *seen_any = true;
+                if (is_bad(r[i].bssid)) continue;
                 if (!ok || r[i].rssi > *rssi) { memcpy(bssid, r[i].bssid, 6); *channel = r[i].primary; *rssi = r[i].rssi; ok = true; }
             }
         }
         free(r);
     }
     scanning = false;
+    xSemaphoreGive(scan_mtx);
     return ok;
 }
 
 static void connect_task(void *arg) {
-    int backoff = 1000;
+    int backoff = 3000;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (ui_scanning) vTaskDelay(pdMS_TO_TICKS(200));
         if (!g_settings.wifi_ssid[0] || connected) continue;
         uint8_t bssid[6], ch = 0; int rssi = 0;
         if (best_node(bssid, &ch, &rssi)) {
@@ -114,7 +144,7 @@ static void connect_task(void *arg) {
                      bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], ch, rssi);
             set_config(bssid, ch);
             memcpy(trying, bssid, 6); trying_set = true; got_ip_since_try = false;
-            backoff = 1000;
+            backoff = 3000;
         } else {
             set_config(NULL, 0);   // not seen in the scan: let the driver search
         }
@@ -136,6 +166,7 @@ void net_init(void) {
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_mode(WIFI_MODE_STA);
     if (!g_settings.wifi_ssid[0]) ESP_LOGW(TAG, "no SSID set; use Settings > WiFi");
+    scan_mtx = xSemaphoreCreateMutex();
     xTaskCreatePinnedToCore(connect_task, "wificonn", 4096, NULL, 5, &conn_task, 0);
     esp_wifi_set_ps(WIFI_PS_NONE);   // low latency matters more than power for CW
     esp_wifi_start();                // always started, so Settings can scan before an SSID is set
@@ -149,10 +180,20 @@ void net_reconnect(void) {
 }
 
 int net_scan(net_ap_t *out, int max) {
+    ui_scanning = true;
+    xSemaphoreTake(scan_mtx, portMAX_DELAY);
     scanning = true;
+    // A join attempt in progress blocks scanning, so stop it first (only when not connected)
+    if (!connected) { esp_wifi_disconnect(); vTaskDelay(pdMS_TO_TICKS(300)); }
     wifi_scan_config_t sc = { .show_hidden = false };
     int n = 0;
-    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+    esp_err_t e = ESP_FAIL;
+    for (int tries = 0; tries < 5 && (e = esp_wifi_scan_start(&sc, true)) != ESP_OK; tries++) {
+        esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(400));
+    }
+    if (e != ESP_OK) ESP_LOGW(TAG, "scan failed: %s", esp_err_to_name(e));
+    if (e == ESP_OK) {
         uint16_t cnt = 0;
         esp_wifi_scan_get_ap_num(&cnt);
         wifi_ap_record_t *recs = calloc(cnt ? cnt : 1, sizeof *recs);
@@ -172,6 +213,8 @@ int net_scan(net_ap_t *out, int max) {
         free(recs);
     }
     scanning = false;
+    xSemaphoreGive(scan_mtx);
+    ui_scanning = false;
     if (g_settings.wifi_ssid[0] && !connected) kick();
     return n;
 }

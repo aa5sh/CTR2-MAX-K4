@@ -173,17 +173,11 @@ static int cmd_ptt(int argc, char **argv) {
 }
 
 static int cmd_wifiscan(int argc, char **argv) {
-    wifi_scan_config_t sc = {0};
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) { printf("scan failed\n"); return 1; }
-    uint16_t n = 0; esp_wifi_scan_get_ap_num(&n);
-    wifi_ap_record_t *r = calloc(n ? n : 1, sizeof *r);
-    esp_wifi_scan_get_ap_records(&n, r);
-    for (int i = 0; i < n; i++)
-        printf("%-32s %02x:%02x:%02x:%02x:%02x:%02x ch %2d %4d dBm auth %d pairwise %d phy %s%s%s\n", (char *)r[i].ssid,
-               r[i].bssid[0], r[i].bssid[1], r[i].bssid[2], r[i].bssid[3], r[i].bssid[4], r[i].bssid[5], r[i].primary,
-               r[i].rssi, r[i].authmode, r[i].pairwise_cipher, r[i].phy_11b ? "b" : "", r[i].phy_11g ? "g" : "",
-               r[i].phy_11n ? "n" : "");
-    free(r);
+    // Same path as Settings > WiFi (pauses reconnect attempts while scanning)
+    static net_ap_t aps[24];
+    int n = net_scan(aps, 24);
+    for (int i = 0; i < n; i++) printf("%-32s %4d dBm%s\n", aps[i].ssid, aps[i].rssi, aps[i].open ? "  open" : "");
+    if (!n) printf("no networks found\n");
     return 0;
 }
 
