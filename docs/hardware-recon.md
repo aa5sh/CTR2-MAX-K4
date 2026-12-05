@@ -77,7 +77,7 @@ the Expand-connector pins.
 | ES8311 codec | addr 0x18 | |
 | I2S MCLK / BCLK / LRCK / DOUT / DIN | 4 / 5 / 7 / 8 / 6 | |
 | Speaker amp (FM8002E) enable | 1 | **low = enabled** |
-| Battery ADC | 9 | |
+| Battery ADC | 9 | 2:1 divider (pin reads ~2.03 V at 4.06 V). With the battery switch off the charger still holds it near 4.1 V but with a ~70 mV, ~50 ms sawtooth; a connected cell keeps it flat |
 | RGB LED (WS2812) | 42 | |
 | SD card | 38 CLK, 40 CMD, 39/41/48/47 D0-D3 | not used by CTR2 |
 | BOOT | 0 | |

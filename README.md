@@ -32,6 +32,8 @@ paddle jack.
 - **WiFi that copes with mesh networks.** It joins the strongest node, skips nodes that refuse it,
   and falls back to other saved networks. Your preferred network (the last one you picked) wins
   whenever it's in range.
+- **Battery gauge.** If the optional internal LiPo is fitted, the status bar shows its estimated
+  charge, warns when it runs low, and hides the gauge when the battery switch is off.
 
 ## Hardware
 
@@ -40,6 +42,7 @@ KEY/PTT jacks) wired to an LCDWiki **ES3C28P** 2.8" display board:
 - ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM)
 - ILI9341 240x320 display with FT6336 capacitive touch
 - ES8311 codec driving a speaker amplifier for sidetone
+- LiPo charger, with the battery voltage on GPIO9 through a 2:1 divider
 
 Knobs A-D, the paddle and the key/PTT inputs go through two PCF8574A I/O expanders on I2C. Knob E
 (the VFO) and buttons 1, 3 and 4 are wired directly to GPIOs. The full pin map and how it was
@@ -132,6 +135,22 @@ Change any of these in **Settings → Knobs & buttons**. Changes are saved immed
   node**.
 - Signal weaker than about -75 dBm makes tuning and CW lag. The WiFi page warns about it.
 
+## Battery
+
+The CTR2-Max takes an optional 1S 3.7 V LiPo (up to 2000 mAh) behind the battery switch on the side.
+The display board charges it from USB at about 300 mA up to 4.2 V.
+
+- **Status bar:** a battery icon and percentage sit left of the WiFi indicator. They're grey
+  normally, amber below 20% and red below 3.55 V, when a one-time "Battery low" popup appears.
+- **Accuracy:** there's no fuel-gauge chip, so the percentage is estimated from voltage with a
+  standard LiPo discharge curve. While USB is charging the battery the reading is pushed up a
+  little; unplug USB for the truest number. The hardware can't report "charging" or "full".
+- **Switch off:** with the switch off, the charger still holds the sense pin near 4.1 V, so voltage
+  can't tell whether a battery is connected. With no cell, though, the charger cycles and the
+  reading swings by about 70 mV; a connected cell keeps it flat. The firmware measures that swing
+  (`ripple` in the `bat` command) and hides the gauge when it's above 16 mV. Measured: 0-13 mV
+  with the battery connected, 21-36 mV with the switch off.
+
 ## USB console (for debugging)
 
 ```bash
@@ -142,7 +161,9 @@ Exit screen with Ctrl-A, then K, then Y. Commands:
 
 | Command | What it does |
 |---|---|
-| `status` | WiFi node and signal, saved networks, K4, display settings, memory |
+| `status` | WiFi node and signal, saved networks, K4, display settings, battery, memory |
+| `bat` | Battery voltage, estimated charge, raw ADC reading and ripple |
+| `bat scan` | Raw battery-pin samples at several rates (diagnostics) |
 | `k4stat` | K4 link state, ping time, and the radio state as the CTR2 sees it |
 | `trace 1` / `trace 0` | Print CAT traffic to and from the K4 (S-meter and keepalive hidden) |
 | `cat FA;` | Send any CAT command to the K4 |
@@ -188,6 +209,7 @@ Main firmware modules in `firmware/ctr2k4/main/`:
 | `ui.c` | Main screen, meters and popups |
 | `settings_ui.c` | Settings screens |
 | `net.c` | WiFi: saved networks and node selection |
+| `battery.c` | Battery voltage, charge estimate and switch-off detection |
 
 ## References and credits
 
