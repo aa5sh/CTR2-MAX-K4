@@ -4,6 +4,7 @@
 #include "k4link.h"
 #include "settings_ui.h"
 #include "settings.h"
+#include "battery.h"
 #include <stdio.h>
 #include <string.h>
 #include "esp_lvgl_port.h"
@@ -19,7 +20,7 @@
 #define COL_TRACK   lv_color_hex(0x2D333B)
 
 static lv_obj_t *scr_main;
-static lv_obj_t *lbl_cw, *lbl_wifi, *lbl_link, *lbl_freq, *lbl_mode, *lbl_band, *lbl_step, *lbl_vfob, *lbl_flags;
+static lv_obj_t *lbl_bat, *lbl_cw, *lbl_wifi, *lbl_link, *lbl_freq, *lbl_mode, *lbl_band, *lbl_step, *lbl_vfob, *lbl_flags;
 static lv_obj_t *knob_name[4], *knob_val[4], *key_led[4], *btn_lbl[4];
 // meter rows
 #define MROWS 4
@@ -170,6 +171,8 @@ void ui_init(void) {
     lv_obj_align(lbl_cw, LV_ALIGN_TOP_MID, 14, 3);
     lbl_wifi = label(scr, &lv_font_montserrat_14, COL_WARN, LV_SYMBOL_WIFI " --");
     lv_obj_align(lbl_wifi, LV_ALIGN_TOP_RIGHT, -6, 3);
+    lbl_bat = label(scr, &lv_font_montserrat_14, COL_ACCENT, "");
+    lv_obj_set_hidden(lbl_bat, true);
 
     // VFO panel (tap mode or band to choose)
     lv_obj_t *v = panel(scr, 4, 22, 232, 78);
@@ -281,6 +284,22 @@ void ui_render(const radio_t *r, uint32_t fa, int step_hz, bool wifi, int rssi, 
     snprintf(b, sizeof b, "%s", up ? "K4 " LV_SYMBOL_OK : r->link_text);
     set_text(lbl_link, b);
     lv_obj_set_style_text_color(lbl_link, up ? COL_ACCENT : COL_WARN, 0);
+    // Battery, left of the WiFi indicator; hidden when the battery switch is off
+    battery_t bt = battery_get();
+    static bool was_low;
+    lv_obj_set_hidden(lbl_bat, !bt.present);
+    if (bt.present) {
+        const char *sym = bt.pct >= 85 ? LV_SYMBOL_BATTERY_FULL : bt.pct >= 60 ? LV_SYMBOL_BATTERY_3 :
+                          bt.pct >= 35 ? LV_SYMBOL_BATTERY_2 : bt.pct >= 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+        snprintf(b, sizeof b, "%s%d%%", sym, bt.pct);
+        set_text(lbl_bat, b);
+        lv_obj_set_style_text_color(lbl_bat, bt.low ? COL_TX : bt.pct < 20 ? COL_WARN : COL_DIM, 0);
+        lv_obj_align_to(lbl_bat, lbl_wifi, LV_ALIGN_OUT_LEFT_MID, -6, 0);
+        lv_obj_align_to(lbl_cw, lbl_bat, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+        if (bt.low && !was_low) popup_show_locked("Battery low", "Plug in USB");
+    }
+    else lv_obj_align(lbl_cw, LV_ALIGN_TOP_MID, 14, 3);
+    was_low = bt.present && bt.low;
     set_text(lbl_cw, r->tx ? "TX" : cw_tx ? "CW" : "CW off");
     lv_obj_set_style_text_color(lbl_cw, r->tx ? COL_TX : cw_tx ? COL_ACCENT : COL_DIM, 0);
 

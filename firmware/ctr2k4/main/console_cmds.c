@@ -7,6 +7,7 @@
 #include "radio.h"
 #include "keyer.h"
 #include "sidetone.h"
+#include "battery.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +60,9 @@ static int cmd_status(int argc, char **argv) {
     printf("K4   : %s:%u password %s\n", g_settings.k4_host[0] ? g_settings.k4_host : "(unset)",
            g_settings.k4_port, g_settings.k4_pass[0] ? "(set)" : "(none)");
     printf("LCD  : invert=%u bgr=%u flip=%u backlight=%u%%\n", g_settings.lcd_invert, g_settings.lcd_bgr, g_settings.lcd_flip, g_settings.backlight);
+    battery_t bt = battery_get();
+    if (bt.present) printf("Batt : %d.%02d V ~%d%%\n", bt.mv / 1000, bt.mv % 1000 / 10, bt.pct);
+    else printf("Batt : not detected\n");
     printf("Heap : %lu free, PSRAM %lu free\n", (unsigned long)esp_get_free_heap_size(),
            (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     return 0;
@@ -182,6 +186,15 @@ static int cmd_wifiscan(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_bat(int argc, char **argv) {
+    battery_t b = battery_get();
+    if (b.present) printf("Battery: %d.%03d V  ~%d%%%s\n", b.mv / 1000, b.mv % 1000, b.pct, b.low ? "  LOW" : "");
+    else printf("Battery: not detected (switch off or no battery)\n");
+    printf("  ADC raw %d, pin %d mV (x2 divider)\n", b.raw, b.pin_mv);
+    printf("  On USB the charger raises the reading; unplug USB for a true resting voltage.\n");
+    return 0;
+}
+
 static int cmd_reboot(int argc, char **argv) { esp_restart(); return 0; }
 
 void console_start(void) {
@@ -206,6 +219,7 @@ void console_start(void) {
         { .command = "cw",     .help = "cw [tx|tone|vol|rev|mode|kzl] <value>  CW keyer settings", .func = cmd_cw },
         { .command = "ptt",    .help = "ptt 0|1  use pushbutton 2 / jack ring as PTT", .func = cmd_ptt },
         { .command = "wifiscan", .help = "list every 2.4 GHz access point heard", .func = cmd_wifiscan },
+        { .command = "bat",    .help = "show battery voltage and estimated charge", .func = cmd_bat },
         { .command = "reboot", .help = "restart", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) esp_console_cmd_register(&cmds[i]);

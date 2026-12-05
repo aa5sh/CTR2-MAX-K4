@@ -20,6 +20,7 @@
 #include "console_cmds.h"
 #include "sidetone.h"
 #include "keyer.h"
+#include "battery.h"
 
 static const char *TAG = "main";
 
@@ -50,6 +51,7 @@ void app_main(void) {
     display_init(bus, g_settings.lcd_invert, g_settings.lcd_bgr, g_settings.lcd_flip);
     display_set_backlight(g_settings.backlight);
     ui_init();
+    battery_init();
     inputs_init(bus);
     controls_init();
     if (!sidetone_init(bus)) ESP_LOGE(TAG, "sidetone unavailable");
@@ -69,6 +71,7 @@ void app_main(void) {
             ESP_LOGD(TAG, "%s", b);
         }
         controls_tick();
+        battery_tick();
         ui_set_keys(inputs_key_state());
         int64_t t = esp_timer_get_time() / 1000;
         if (t - t_render >= 50) {   // 20 fps
