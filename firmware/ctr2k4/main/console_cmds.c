@@ -187,10 +187,22 @@ static int cmd_wifiscan(int argc, char **argv) {
 }
 
 static int cmd_bat(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "scan")) {
+        static int tr[200];
+        const int gaps[] = {0, 100, 1000, 10000};
+        for (int g = 0; g < 4; g++) {
+            int mn, mx, mean;
+            int n = gaps[g] >= 10000 ? 100 : 400;
+            battery_scan(n, gaps[g], &mn, &mx, &mean, tr, 200);
+            printf("gap %5d us x%d: pin min %d max %d mean %d (p-p %d mV)\n", gaps[g], n, mn, mx, mean, mx - mn);
+            if (g == 2) { printf("  trace:"); for (int i = 0; i < 200; i++) printf(" %d", tr[i]); printf("\n"); }
+        }
+        return 0;
+    }
     battery_t b = battery_get();
     if (b.present) printf("Battery: %d.%03d V  ~%d%%%s\n", b.mv / 1000, b.mv % 1000, b.pct, b.low ? "  LOW" : "");
     else printf("Battery: not detected (switch off or no battery)\n");
-    printf("  ADC raw %d, pin %d mV (x2 divider)\n", b.raw, b.pin_mv);
+    printf("  ADC raw %d, pin %d mV (x2 divider), ripple %d mV (over 16 = no battery, under 10 = connected)\n", b.raw, b.pin_mv, b.ripple_mv);
     printf("  On USB the charger raises the reading; unplug USB for a true resting voltage.\n");
     return 0;
 }

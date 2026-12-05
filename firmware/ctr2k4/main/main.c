@@ -71,7 +71,6 @@ void app_main(void) {
             ESP_LOGD(TAG, "%s", b);
         }
         controls_tick();
-        battery_tick();
         ui_set_keys(inputs_key_state());
         int64_t t = esp_timer_get_time() / 1000;
         if (t - t_render >= 50) {   // 20 fps
