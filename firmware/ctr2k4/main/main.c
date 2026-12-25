@@ -1,5 +1,5 @@
 // CTR2-K4: Elecraft K4 controller firmware for the Lynovation CTR2-Max-5.
-// Stage 2: live link to the K4's remote server (port 9205) with assignable controls.
+// Startup and the main loop: input events, tuning and screen refresh.
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

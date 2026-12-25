@@ -3,6 +3,6 @@
 #include <stdbool.h>
 
 void keyer_init(void);
-void keyer_set_tx(bool on);      // send keying to the K4. Off at every boot, for safety.
+void keyer_set_tx(bool on);      // send keying to the K4. Starts from the saved setting (on by default).
 bool keyer_tx(void);
 void keyer_stats(unsigned *elements, unsigned *dropped);

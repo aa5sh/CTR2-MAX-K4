@@ -5,6 +5,8 @@ Firmware that turns a **Lynovation CTR2-Max-5** controller into a WiFi front pan
 to the K4 directly, shows the radio's live state on its 2.8" screen, and keys CW from its own
 paddle jack.
 
+![CTR2-Max running CTR2-K4 in front of an Elecraft K4](docs/images/ctr2-max-with-k4.jpg)
+
 > This project is independent. It is not affiliated with or endorsed by Lynovation, Elecraft or
 > the AetherSDR project. Flashing it replaces the CTR2-Max's stock firmware; see
 > [Going back to stock](#going-back-to-stock).
@@ -34,6 +36,21 @@ paddle jack.
   whenever it's in range.
 - **Battery gauge.** If the optional internal LiPo is fitted, the status bar shows its estimated
   charge, warns when it runs low, and hides the gauge when the battery switch is off.
+
+## Screens
+
+<img src="docs/images/ctr2-max-closeup.jpg" width="420" alt="Close-up of the CTR2-Max showing the main screen">
+
+| Receive | Transmit | Band menu | Settings |
+|---|---|---|---|
+| ![Main screen on receive](docs/images/screen-main-rx.png) | ![Main screen on transmit](docs/images/screen-main-tx.png) | ![Band menu](docs/images/screen-band-menu.png) | ![Settings menu](docs/images/screen-settings.png) |
+
+| WiFi | K4 Radio | CW & PTT | Knobs & buttons |
+|---|---|---|---|
+| ![WiFi settings](docs/images/screen-settings-wifi.png) | ![K4 connection settings](docs/images/screen-settings-k4.png) | ![CW and PTT settings](docs/images/screen-settings-cw.png) | ![Control assignments](docs/images/screen-settings-controls.png) |
+
+The photos show the real device. The screen images were rendered on a computer from the firmware's
+own UI code, with sample radio data and made-up network details.
 
 ## Hardware
 
@@ -69,6 +86,10 @@ firmware back:
 ```bash
 esptool -p /dev/cu.usbmodem3101 read-flash 0 0x1000000 ctr2max_full_backup.bin
 ```
+
+Keep that file private. A flash image can contain saved WiFi passwords and your Lynovation
+registration. CTR2-K4 also stores its WiFi and K4 passwords unencrypted in flash, so erase the
+device before you sell it or give it away (`esptool erase-flash`).
 
 ## First-time setup (on the device)
 
@@ -223,3 +244,11 @@ Main firmware modules in `firmware/ctr2k4/main/`:
 **Regulatory note:** Lynovation removed WiFi from its stock CTR2-Max firmware because it could not
 confirm FCC certification for the display board. Enabling WiFi with this firmware is the operator's
 choice and responsibility.
+
+## License
+
+Copyright (C) 2026 Michael Morgan (AA5SH)
+
+CTR2-K4 is free software under the [GNU General Public License v3.0](LICENSE). It comes with no
+warranty. Libraries downloaded during the build (ESP-IDF, LVGL and Espressif components) keep their
+own licenses.

@@ -44,7 +44,7 @@ Everything here was read only. Nothing on the device was written.
   esptool -p /dev/cu.usbmodem3101 write-flash 0 backup/ctr2max_full_backup.bin
   ```
 
-## From Lynovation's CTR2-Max-5 Hardware Manual v1.02 (`CTR2-Max_v20002/Manuals/`)
+## From Lynovation's CTR2-Max-5 Hardware Manual v1.02 (not included in this repository)
 - The display is a generic 2.8" capacitive-touch board with an integrated ESP32-S3. It is a separate board from the CTR2-Max main board.
 - The main board connects to the display board by cable: three 4-conductor JST 1.25 mm cables and one 2-conductor JST 1.25 mm cable. A 6-conductor JST 2.0 mm cable goes to the Paddle and Key/PTT jack board.
   - So a reduced set of display-board GPIOs, possibly I2C plus a few direct lines, carries all five encoders, the nine switches and the key inputs. The IC on the main board may be an I/O expander. Confirm this with a probe firmware.
@@ -55,7 +55,7 @@ Everything here was read only. Nothing on the device was written.
 - The BOOT and RESET buttons are on the rear panel, next to the USB-C port.
 - Battery: optional 1S LiPo, up to 2000 mAh. The display board draws 35 mA at all times.
 
-## Stock firmware package
+## Stock firmware package (not included in this repository)
 - `CTR2-Max_v20002/CTR2-Max_v20002.bin` (972,848 bytes) is a merged image for offset 0x0 (bootloader, partition table and app0).
 - Writing it at 0x0 restores stock firmware v2.00.02 but leaves app1 and app2 untouched. The full backup above is the complete restore.
 

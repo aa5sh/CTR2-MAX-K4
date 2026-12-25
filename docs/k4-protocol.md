@@ -8,7 +8,7 @@ The firmware supports two transports. `k4link.c` chooses one from the port numbe
   changes made by other clients or the front panel) and `ID;`. It then sends seed queries and enables
   auto-reports (`SMH1;` for the S-meter, `TM1;` for the TX meters).
 - Keepalive: `ID;` every second. The reply is used to measure round-trip time.
-- Measured on the user's network, with the CTR2 at -82 dBm: **7-15 ms round-trip**.
+- Measured on a home network, with the CTR2 at -82 dBm: **7-15 ms round-trip**.
 
 ## Port 9205: K4 remote server, unencrypted
 - Login: send the lowercase hex SHA-384 of the server password, raw and unframed, immediately after
